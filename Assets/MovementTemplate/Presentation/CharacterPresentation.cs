@@ -64,7 +64,9 @@ namespace MovementTemplate
                 bodyYaw = Mathf.MoveTowardsAngle(bodyYaw, target, turnSpeed * dt);
             }
 
-            visualRoot.SetPositionAndRotation(motor.RenderPosition, Quaternion.Euler(0f, bodyYaw, 0f));
+            // The controller hovers by its skin width; drop the visual so the feet touch the floor.
+            Vector3 feet = motor.RenderPosition + Vector3.down * motor.Controller.skinWidth;
+            visualRoot.SetPositionAndRotation(feet, Quaternion.Euler(0f, bodyYaw, 0f));
         }
 
         static float YawOf(Vector3 v)

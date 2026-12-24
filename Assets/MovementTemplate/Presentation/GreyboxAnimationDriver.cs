@@ -98,7 +98,7 @@ namespace MovementTemplate
                     tLArm = tRArm = -35f;
                     break;
                 case MoveMode.WallRun:
-                    tRoll = -motor.WallSide * 15f;
+                    tRoll = motor.WallSide * 15f; // feet on the wall, head leaning away, like the camera
                     tLLeg = s * 45f; tRLeg = -s * 45f;
                     tLArm = motor.WallSide < 0 ? 80f : -s * 30f;
                     tRArm = motor.WallSide > 0 ? 80f : s * 30f;

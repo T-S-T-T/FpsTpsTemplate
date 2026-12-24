@@ -36,6 +36,7 @@ namespace MovementTemplate
             bool intent = M.Frame.InteractPressed || M.Frame.Move.y > 0.5f;
             if (!facing || !intent) return false;
 
+            M.ConsumeInteract();
             M.SetMode(volume.freeStrafe ? MoveMode.Climb : MoveMode.Ladder);
             return true;
         }
@@ -50,7 +51,8 @@ namespace MovementTemplate
             if (dir.sqrMagnitude < 0.04f) return false;
             dir.Normalize();
 
-            float minHeight = airborne ? 0.1f : P.stepOffset + 0.05f;
+            // Just after leaving the ground (coyote time) small steps still belong to walking, not mantling.
+            float minHeight = airborne && M.CoyoteTimer <= 0f ? 0.1f : P.stepOffset + 0.05f;
             if (!LedgeProbe.TryFind(M, dir, P.mantleMaxHeight, minHeight, out LedgeProbe.Info info)) return false;
 
             bool vault = info.CanVault

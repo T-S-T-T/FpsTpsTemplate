@@ -55,6 +55,7 @@ namespace MovementTemplate
                 M.Velocity.x = actual.x;
                 M.Velocity.z = actual.z;
             }
+            M.SlideOffSteepGround();
         }
 
         bool TryWallJump()

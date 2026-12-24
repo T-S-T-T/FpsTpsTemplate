@@ -52,9 +52,19 @@ namespace MovementTemplate
             float k = Mathf.Clamp01(t);
             Vector3 pos;
 
+            if (info.Platform != null)
+            {
+                Vector3 moved = info.Platform.DeltaAt(info.Target);
+                info.Target += moved;
+                info.TopY += moved.y;
+            }
+
+            // Finish with the controller's usual gap above the floor instead of touching it.
+            Vector3 gap = Vector3.up * M.Controller.skinWidth;
+
             if (mode == MoveMode.Vault)
             {
-                Vector3 end = info.Landing;
+                Vector3 end = info.Landing + gap;
                 float h = MotorMath.EaseInOut(k);
                 float apex = info.TopY + 0.05f;
                 float y = k < 0.5f
@@ -64,13 +74,13 @@ namespace MovementTemplate
             }
             else
             {
-                Vector3 end = info.Target;
+                Vector3 end = info.Target + gap;
                 float v = MotorMath.EaseInOut(Mathf.Clamp01(k / 0.6f));
                 float h = MotorMath.EaseInOut(Mathf.Clamp01((k - 0.4f) / 0.6f));
                 pos = new Vector3(Mathf.Lerp(start.x, end.x, h), Mathf.Lerp(start.y, end.y, v), Mathf.Lerp(start.z, end.z, h));
             }
 
-            M.transform.position = pos;
+            M.SetScriptedPosition(pos);
             if (t >= 1f) M.SetMode(MoveMode.Ground);
         }
     }

@@ -1,4 +1,5 @@
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace MovementTemplate.EditorTools
@@ -18,6 +19,15 @@ namespace MovementTemplate.EditorTools
         [MenuItem("Tools/Movement Template/Build Everything")]
         public static void BuildEverything()
         {
+            bool exists = AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPrefabPath) != null
+                          || AssetDatabase.LoadAssetAtPath<SceneAsset>(TestArenaBuilder.ScenePath) != null;
+            if (exists && !EditorUtility.DisplayDialog("Movement Template",
+                    "This replaces Player.prefab and TestArena.unity, including any changes you made to them. Profiles and materials are kept.",
+                    "Replace", "Cancel"))
+                return;
+            // The arena opens in place of the current scene, so offer to save that first.
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+
             CreateProfiles();
             CreatePlayerPrefab();
             TestArenaBuilder.CreateTestArena();
@@ -71,6 +81,7 @@ namespace MovementTemplate.EditorTools
             controller.center = new Vector3(0f, tactical.standHeight * 0.5f, 0f);
             controller.slopeLimit = tactical.slopeLimit;
             controller.stepOffset = tactical.stepOffset;
+            controller.skinWidth = 0.035f;
 
             var reader = root.AddComponent<PlayerInputReader>();
             var motor = root.AddComponent<PlayerMotor>();
@@ -142,6 +153,11 @@ namespace MovementTemplate.EditorTools
             animation.fpsArmsRoot = arms;
             animation.fpsLeftArm = fpsLeft;
             animation.fpsRightArm = fpsRight;
+
+            var touch = root.AddComponent<TouchControls>();
+            touch.input = reader;
+            touch.motor = motor;
+            touch.cameraRig = rig;
 
             var overlay = root.AddComponent<DebugOverlay>();
             overlay.motor = motor;

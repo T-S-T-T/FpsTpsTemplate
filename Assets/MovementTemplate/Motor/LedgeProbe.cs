@@ -16,6 +16,7 @@ namespace MovementTemplate
             public float Height;       // ledge top above the player's feet
             public float TopY;
             public Vector3 WallNormal;
+            public MovingPlatform Platform; // set when the ledge moves, so the climb can follow it
         }
 
         public static bool TryFind(PlayerMotor m, Vector3 dir, float maxHeight, float minHeight, out Info info)
@@ -58,10 +59,14 @@ namespace MovementTemplate
             float rayLength = (maxHeight + 0.1f) - minHeight + 0.02f;
             if (!m.RaycastClosest(rayOrigin, Vector3.down, rayLength, out RaycastHit top)) return false;
             if (top.normal.y < 0.7f) return false;
+            if (top.rigidbody != null && !top.rigidbody.isKinematic) return false; // loose props get pushed, not climbed
 
             float topY = top.point.y;
             float height = topY - feet.y;
             if (height < minHeight - 0.02f || height > maxHeight + 0.05f) return false;
+
+            // The player rises before moving forward, so there must be room above the current spot.
+            if (!m.StandingCapsuleFitsAt(new Vector3(feet.x, topY, feet.z))) return false;
 
             // 3. Find a spot on top where the player can stand, trying a few insets from the edge.
             Vector3 target = default;
@@ -117,7 +122,8 @@ namespace MovementTemplate
                 Landing = landing,
                 Height = height,
                 TopY = topY,
-                WallNormal = normalFlat.normalized
+                WallNormal = normalFlat.normalized,
+                Platform = top.collider.GetComponentInParent<MovingPlatform>()
             };
             return true;
         }

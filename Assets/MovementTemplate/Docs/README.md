@@ -5,12 +5,13 @@ switches between first and third person, and a greybox test arena with a station
 
 ## Quickstart (5 minutes)
 
-1. Let Unity finish importing and compiling. Fix any red errors in the Console first (see "Known limits").
-2. Check **Edit > Project Settings > Player > Active Input Handling** is **Input System Package (New)** or **Both**.
-3. Run **Tools > Movement Template > Build Everything**. This creates:
+1. Open the project in Unity and let it finish importing.
+2. Unity offers to build the missing pieces: choose **Build now**. You can also run
+   **Tools > Movement Template > Build Everything** at any time. This creates:
    - `Profiles/Tactical.asset` and `Profiles/Arcade.asset`
-   - `Player/Player.prefab` (grey box character, first-person arms, camera)
+   - `Player/Player.prefab` (grey box character, first-person arms, camera, touch controls)
    - `Samples/TestArena.unity`
+3. Commit those generated files, so the next clone already has them.
 4. Open `Samples/TestArena.unity` and press Play.
 
 To use the player in your own scene, drag `Player/Player.prefab` in. It brings its own camera, so delete the scene's Main Camera.
@@ -30,7 +31,12 @@ To use the player in your own scene, drag `Player/Player.prefab` in. It brings i
 | Debug overlay / presets | F1 / F2, F3 | |
 | Release cursor | Esc | |
 
+On phones and tablets, `TouchControls` on the Player prefab shows a floating stick on the left, drag to look on the right,
+and buttons for jump, sprint, crouch, use (near ladders and climb walls), view and shoulder. Size, position and opacity are
+fields on the component. Set **Show** to **Always** to try it in the editor, where the mouse acts as one finger.
+
 Mantle and vault are automatic: move into a ledge at or below the mantle height (1.5 m by default), on the ground or mid-jump.
+Holding crouch turns this off on the ground, so you can enter low tunnels.
 Slide: sprint, then press crouch. Wall-run: be airborne next to a green wall while sprinting forward.
 
 ## How it is organised
@@ -38,12 +44,12 @@ Slide: sprint, then press crouch. Wall-run: be airborne next to a green wall whi
 | Folder | What is in it |
 | --- | --- |
 | `Core` | Enums, `InputFrame`, `MovementProfile` (every tunable number) |
-| `Input` | `PlayerInputReader` (keyboard, mouse, gamepad; touch UI can write to its External fields) |
+| `Input` | `PlayerInputReader` (keyboard, mouse, gamepad), `TouchControls` (phones and tablets) |
 | `Motor` | `PlayerMotor`, one small class per state in `States/`, `LedgeProbe` |
 | `Camera` | `CameraRig` (FPS/TPS blend, bob, roll, FOV kick, landing dip, underwater fog) |
-| `Presentation` | `CharacterPresentation`, `GreyboxAnimationDriver`, `DebugOverlay` |
+| `Presentation` | `CharacterPresentation`, `GreyboxAnimationDriver`, `AnimationSet` and `AnimationSetDriver`, `DebugOverlay` |
 | `World` | `WallRunSurface`, `LadderVolume`, `ClimbSurface`, `WaterVolume`, `MovingPlatform`, `PushableProp` |
-| `Editor` | The builder menu |
+| `Editor` | The builder menu, and the prompt that offers to build missing files |
 
 Data flow: input is sampled into an `InputFrame` each 60 Hz tick, the motor turns state plus frame into new state,
 and the camera and character only read the result (interpolated between ticks).
@@ -55,7 +61,7 @@ and the camera and character only read the result (interpolated between ticks).
 - **Climbable wall:** same, with `ClimbSurface`.
 - **Water:** a trigger box with `WaterVolume`. The top face is the surface.
 - **Moving platform:** add `MovingPlatform`. Set Interaction to Carry (rides), Push (shoves the player) or Ignore (solid only).
-- **Physics prop:** add a Rigidbody and `PushableProp`.
+- **Physics prop:** add a Rigidbody and `PushableProp`. The player can shove it by walking into it; untick Player Can Push to stop that.
 
 ## Tuning
 
@@ -68,9 +74,15 @@ The grey box is a placeholder. Its front is marked by an orange nose block and a
 arrow gizmo in the Scene view. For a real game:
 
 1. Replace the contents of `Visual/Body` in the prefab with your model (keep `Visual` as the parent).
-2. Delete or disable `GreyboxAnimationDriver` and drive your own Animator from `PlayerMotor` properties and events
-   (`Mode`, `Stance`, `HorizontalSpeed`, `Grounded`, `Velocity`, `Jumped`, `Landed`, `Footstep`, `ModeChanged`).
-3. Replace `FpsArms` (child of the camera) with your own arms.
+2. Create a set with **Assets > Create > Movement Template > Animation Set** and drop in your clips. States without a clip
+   use the closest one that has a clip, so idle and walk are enough to start.
+3. Add `AnimationSetDriver` next to the model's Animator and assign the set. No Animator Controller is needed.
+4. Disable `GreyboxAnimationDriver`.
+5. Replace `FpsArms` (child of the camera) with your own arms, with their own `AnimationSetDriver` and set. Update
+   `Body Root` and `Arms Root` on `CharacterPresentation` if you replaced those objects.
+
+If you prefer your own Animator Controller, skip steps 2 and 3 and read `PlayerMotor` instead (`Mode`, `Stance`,
+`HorizontalSpeed`, `Grounded`, `Velocity`, `Jumped`, `Landed`, `Footstep`, `ModeChanged`).
 
 ## Stamina and other optional features
 
@@ -79,10 +91,9 @@ resource check there without touching the rest of the motor.
 
 ## Known limits
 
-- Written without access to a Unity compiler. The first import may show compile errors; send them over and they get fixed.
 - First-person arms are drawn by the main camera, so they can clip into walls. A URP camera-stack overlay is the usual fix.
-- Touch controls: the input reader has External fields for a virtual stick and look drag, but the on-screen UI is not built yet.
-- No `AnimationSet` ScriptableObject yet; see "Replacing the character".
+- Ladders are mounted from the bottom or the side, not from the top.
+- Not built yet: key rebinding, a player-facing touch layout editor, a live tuning panel and automated Play Mode tests.
 - Netcode: the motor reads one `InputFrame` per fixed tick, but look is applied per rendered frame and physics queries are not
   deterministic, so prediction and rollback will need tolerance and some rework.
 - Single assembly (no asmdefs yet).

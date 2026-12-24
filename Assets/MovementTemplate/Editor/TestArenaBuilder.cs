@@ -11,13 +11,14 @@ namespace MovementTemplate.EditorTools
     /// </summary>
     public static class TestArenaBuilder
     {
-        const string ScenePath = MovementTemplateBuilder.Root + "/Samples/TestArena.unity";
+        public const string ScenePath = MovementTemplateBuilder.Root + "/Samples/TestArena.unity";
 
         static Material floorMat, blockMat, wallRunMat, noRunMat, ladderMat, climbMat, waterMat, platformMat, propMat;
 
         [MenuItem("Tools/Movement Template/3 Create Test Arena Scene")]
         public static void CreateTestArena()
         {
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             MovementTemplateBuilder.CreateProfiles();
             if (AssetDatabase.LoadAssetAtPath<GameObject>(MovementTemplateBuilder.PlayerPrefabPath) == null)
                 MovementTemplateBuilder.CreatePlayerPrefab();
@@ -28,7 +29,8 @@ namespace MovementTemplate.EditorTools
             noRunMat = MovementTemplateBuilder.GetMaterial("NotRunnableRed", new Color(0.75f, 0.25f, 0.25f));
             ladderMat = MovementTemplateBuilder.GetMaterial("LadderYellow", new Color(0.95f, 0.8f, 0.2f));
             climbMat = MovementTemplateBuilder.GetMaterial("ClimbTeal", new Color(0.2f, 0.65f, 0.7f));
-            waterMat = MovementTemplateBuilder.GetMaterial("Water", new Color(0.1f, 0.45f, 0.8f));
+            waterMat = MovementTemplateBuilder.GetMaterial("Water", new Color(0.1f, 0.45f, 0.8f, 0.55f));
+            MakeTransparent(waterMat);
             platformMat = MovementTemplateBuilder.GetMaterial("Platform", new Color(0.55f, 0.35f, 0.8f));
             propMat = MovementTemplateBuilder.GetMaterial("Prop", new Color(0.9f, 0.55f, 0.2f));
 
@@ -85,11 +87,33 @@ namespace MovementTemplate.EditorTools
             return go;
         }
 
-        static void Label(Transform parent, string text, Vector3 position)
+        /// <summary>Same settings as Surface Type = Transparent on the URP Lit shader.</summary>
+        static void MakeTransparent(Material material)
+        {
+            if (!material.HasProperty("_Surface")) return;
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_ZWrite", 0f);
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            EditorUtility.SetDirty(material);
+        }
+
+        /// <summary>A visual-only box: it never blocks the player or the ledge checks.</summary>
+        static void Decoration(Transform parent, string name, Vector3 position, Vector3 size, Material material)
+        {
+            Object.DestroyImmediate(Box(parent, name, position, size, material).GetComponent<Collider>());
+        }
+
+        /// <param name="readFromNorth">True for stations behind the spawn, which are seen while looking along -Z.</param>
+        static void Label(Transform parent, string text, Vector3 position, bool readFromNorth = false)
         {
             var go = new GameObject("Label: " + text);
             go.transform.SetParent(parent, false);
             go.transform.position = position;
+            if (readFromNorth) go.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
             var mesh = go.AddComponent<TextMesh>();
             mesh.text = text;
             mesh.characterSize = 0.25f;
@@ -113,12 +137,15 @@ namespace MovementTemplate.EditorTools
             Box(group, "Floor South", new Vector3(24f, -2f, -42f), new Vector3(12f, 4f, 36f), floorMat);
             Box(group, "Pool Bottom", new Vector3(24f, -3.5f, -18f), new Vector3(12f, 1f, 12f), floorMat);
 
+            Box(group, "Pool Shallow End", new Vector3(20f, -2f, -18f), new Vector3(4f, 2f, 12f), floorMat);
+            // The wall-run corridor is longer than the main floor.
+            Box(group, "Floor Wall-run", new Vector3(6f, -2f, 77.5f), new Vector3(40f, 4f, 35f), floorMat);
+
             // Water: top face at y = -0.2.
             var water = Volume(group, "Water Volume", new Vector3(24f, -1.6f, -18f), new Vector3(12f, 2.8f, 12f), typeof(WaterVolume));
             water.name = "Water Volume (surface y -0.2)";
-            var surface = Box(group, "Water Surface (visual)", new Vector3(24f, -0.2f, -18f), new Vector3(12f, 0.02f, 12f), waterMat);
-            Object.DestroyImmediate(surface.GetComponent<Collider>());
-            Label(group, "POOL: swim, dive, climb out at the edge", new Vector3(24f, 3f, -12f));
+            Decoration(group, "Water Surface (visual)", new Vector3(24f, -0.2f, -18f), new Vector3(12f, 0.02f, 12f), waterMat);
+            Label(group, "POOL: swim, dive, climb out at the edge", new Vector3(24f, 3f, -12f), true);
         }
 
         static void BuildRamps(Transform parent)
@@ -131,12 +158,13 @@ namespace MovementTemplate.EditorTools
                 float a = angles[i] * Mathf.Deg2Rad;
                 float length = 6f;
                 float x = -20f + i * 6f;
-                float y = (length * 0.5f) * Mathf.Sin(a) + 0.2f * Mathf.Cos(a) - 0.05f;
+                // Centre height that puts the low edge of the top face exactly on the floor.
+                float y = (length * 0.5f) * Mathf.Sin(a) - 0.2f * Mathf.Cos(a);
                 Box(group, "Ramp " + angles[i] + " deg", new Vector3(x, y, 15f), new Vector3(4f, 0.4f, length), blockMat, new Vector3(-angles[i], 0f, 0f));
                 Label(group, angles[i] + " deg", new Vector3(x, 1f, 11f));
             }
             for (int i = 0; i < 10; i++)
-                Box(group, "Stair " + i, new Vector3(6f, 0.1f + i * 0.2f, 14f + i * 0.4f), new Vector3(3f, 0.2f + i * 0.2f, 0.4f), blockMat);
+                Box(group, "Stair " + i, new Vector3(6f, 0.1f + i * 0.1f, 14f + i * 0.4f), new Vector3(3f, 0.2f + i * 0.2f, 0.4f), blockMat);
             Label(group, "STAIRS", new Vector3(6f, 1f, 11f));
         }
 
@@ -149,7 +177,7 @@ namespace MovementTemplate.EditorTools
             {
                 float x = -18f + i * 8f;
                 Box(group, "Ledge " + heights[i] + " m", new Vector3(x, heights[i] * 0.5f, 32f), new Vector3(4f, heights[i], 3f), blockMat);
-                Label(group, heights[i] + " m" + (heights[i] > 1.5f ? " (too high to mantle)" : ""), new Vector3(x, heights[i] + 1f, 29f));
+                Label(group, heights[i] + " m" + (heights[i] > 1.5f ? " (jump to reach it)" : ""), new Vector3(x, heights[i] + 1f, 29f));
             }
         }
 
@@ -205,10 +233,10 @@ namespace MovementTemplate.EditorTools
             // Ladder tower: south face at z = -12. Volume forward (+Z) points into the tower.
             Box(group, "Ladder Tower", new Vector3(-30f, 3f, -10f), new Vector3(4f, 6f, 4f), blockMat);
             Volume(group, "Ladder Volume", new Vector3(-30f, 3f, -12.5f), new Vector3(1.2f, 6f, 1f), typeof(LadderVolume));
-            Box(group, "Ladder rail L", new Vector3(-30.5f, 3f, -12.05f), new Vector3(0.06f, 6f, 0.06f), ladderMat);
-            Box(group, "Ladder rail R", new Vector3(-29.5f, 3f, -12.05f), new Vector3(0.06f, 6f, 0.06f), ladderMat);
+            Decoration(group, "Ladder rail L", new Vector3(-30.5f, 3f, -12.05f), new Vector3(0.06f, 6f, 0.06f), ladderMat);
+            Decoration(group, "Ladder rail R", new Vector3(-29.5f, 3f, -12.05f), new Vector3(0.06f, 6f, 0.06f), ladderMat);
             for (int i = 0; i < 20; i++)
-                Box(group, "Rung " + i, new Vector3(-30f, 0.3f + i * 0.3f, -12.05f), new Vector3(1f, 0.05f, 0.05f), ladderMat);
+                Decoration(group, "Rung " + i, new Vector3(-30f, 0.3f + i * 0.3f, -12.05f), new Vector3(1f, 0.05f, 0.05f), ladderMat);
             Label(group, "LADDER: face it and hold forward (or E)", new Vector3(-30f, 7.5f, -12f));
 
             // Climbable wall: south face at z = -10.5. Volume forward (+Z) points into the wall.
@@ -223,36 +251,36 @@ namespace MovementTemplate.EditorTools
             group.SetParent(parent, false);
 
             // Carry platforms (player rides them).
-            var slider = Box(group, "Carry: sliding platform", new Vector3(0f, 0.15f, -20f), new Vector3(4f, 0.4f, 4f), platformMat);
+            var slider = Box(group, "Carry: sliding platform", new Vector3(0f, 0.05f, -20f), new Vector3(4f, 0.4f, 4f), platformMat);
             var sliderPlatform = slider.AddComponent<MovingPlatform>();
             sliderPlatform.moveOffset = new Vector3(0f, 0f, -14f);
-            Label(group, "CARRY: sliding", new Vector3(0f, 2f, -16f));
+            Label(group, "CARRY: sliding", new Vector3(0f, 2f, -16f), true);
 
-            var elevator = Box(group, "Carry: elevator", new Vector3(8f, 0.15f, -20f), new Vector3(4f, 0.4f, 4f), platformMat);
+            var elevator = Box(group, "Carry: elevator", new Vector3(8f, 0.05f, -20f), new Vector3(4f, 0.4f, 4f), platformMat);
             var elevatorPlatform = elevator.AddComponent<MovingPlatform>();
             elevatorPlatform.moveOffset = new Vector3(0f, 4f, 0f);
-            Label(group, "CARRY: elevator", new Vector3(8f, 6.5f, -20f));
+            Label(group, "CARRY: elevator", new Vector3(8f, 6.5f, -20f), true);
 
-            var spinner = Box(group, "Carry: spinning disc", new Vector3(14f, 0.15f, -4f), new Vector3(6f, 0.4f, 6f), platformMat);
+            var spinner = Box(group, "Carry: spinning disc", new Vector3(14f, 0.05f, -4f), new Vector3(6f, 0.4f, 6f), platformMat);
             var spinPlatform = spinner.AddComponent<MovingPlatform>();
             spinPlatform.moveOffset = Vector3.zero;
             spinPlatform.spinSpeed = 30f;
-            Label(group, "CARRY: spinning", new Vector3(14f, 2f, -4f));
+            Label(group, "CARRY: spinning", new Vector3(14f, 2f, -4f), true);
 
             // Push block: shoves the player out of the way. Ignore block: solid but never moves the player.
-            var pusher = Box(group, "Push: moving block", new Vector3(-8f, 1f, -30f), new Vector3(2f, 2f, 2f), noRunMat);
+            var pusher = Box(group, "Push: moving block", new Vector3(-20f, 1f, -30f), new Vector3(2f, 2f, 2f), noRunMat);
             var pushPlatform = pusher.AddComponent<MovingPlatform>();
             pushPlatform.interaction = PlayerInteraction.Push;
             pushPlatform.moveOffset = new Vector3(8f, 0f, 0f);
             pushPlatform.moveDuration = 2.5f;
-            Label(group, "PUSH: shoves you", new Vector3(-8f, 3.5f, -30f));
+            Label(group, "PUSH: shoves you", new Vector3(-16f, 3.5f, -30f), true);
 
-            var ignorer = Box(group, "Ignore: moving block", new Vector3(-8f, 1f, -36f), new Vector3(2f, 2f, 2f), blockMat);
+            var ignorer = Box(group, "Ignore: moving block", new Vector3(-20f, 1f, -36f), new Vector3(2f, 2f, 2f), blockMat);
             var ignorePlatform = ignorer.AddComponent<MovingPlatform>();
             ignorePlatform.interaction = PlayerInteraction.Ignore;
             ignorePlatform.moveOffset = new Vector3(8f, 0f, 0f);
             ignorePlatform.moveDuration = 2.5f;
-            Label(group, "IGNORE: solid only", new Vector3(-8f, 3.5f, -36f));
+            Label(group, "IGNORE: solid only", new Vector3(-16f, 3.5f, -36f), true);
 
             // Physics props.
             for (int i = 0; i < 3; i++)
@@ -262,7 +290,12 @@ namespace MovementTemplate.EditorTools
                 body.mass = 20f;
                 prop.AddComponent<PushableProp>().interaction = PlayerInteraction.Push;
             }
-            Label(group, "PROPS (Push)", new Vector3(-2f, 2f, -45f));
+            Label(group, "PROPS: Push", new Vector3(-2.5f, 2f, -45f), true);
+
+            var still = Box(group, "Ignore prop", new Vector3(3f, 0.5f, -45f), Vector3.one, blockMat);
+            still.AddComponent<Rigidbody>().mass = 20f;
+            still.AddComponent<PushableProp>().interaction = PlayerInteraction.Ignore;
+            Label(group, "PROP: Ignore", new Vector3(3f, 2.6f, -45f), true);
         }
 
         static void BuildTunnelAndGap(Transform parent)

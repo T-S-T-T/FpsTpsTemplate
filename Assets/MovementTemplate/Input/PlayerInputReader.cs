@@ -27,6 +27,10 @@ namespace MovementTemplate
         public Vector2 externalLookDelta;
         public bool externalSprint;
         public bool externalCrouch;
+        public bool externalJump;
+
+        /// <summary>False while touch controls are on: the mouse then acts as a finger, not as a camera.</summary>
+        public bool MouseLookEnabled { get; set; } = true;
 
         public event Action SwitchPerspectivePressed;
         public event Action ShoulderSwapPressed;
@@ -35,7 +39,7 @@ namespace MovementTemplate
                     crouchAction, interactAction, switchAction, shoulderAction;
 
         bool jumpLatch, crouchLatch, interactLatch;
-        bool sprintToggled, crouchToggled;
+        bool sprintToggled, crouchToggled, externalCrouchBefore;
 
         void Awake()
         {
@@ -76,7 +80,7 @@ namespace MovementTemplate
             moveAction.Enable(); lookMouseAction.Enable(); lookStickAction.Enable();
             jumpAction.Enable(); sprintAction.Enable(); crouchAction.Enable();
             interactAction.Enable(); switchAction.Enable(); shoulderAction.Enable();
-            if (lockCursorOnStart) SetCursorLocked(true);
+            if (lockCursorOnStart && MouseLookEnabled) SetCursorLocked(true);
         }
 
         void OnDisable()
@@ -98,7 +102,7 @@ namespace MovementTemplate
             var keyboard = Keyboard.current;
             if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame) SetCursorLocked(false);
             var mouse = Mouse.current;
-            if (mouse != null && mouse.leftButton.wasPressedThisFrame && Cursor.lockState != CursorLockMode.Locked)
+            if (MouseLookEnabled && mouse != null && mouse.leftButton.wasPressedThisFrame && Cursor.lockState != CursorLockMode.Locked)
                 SetCursorLocked(true);
         }
 
@@ -113,7 +117,11 @@ namespace MovementTemplate
         /// <summary>Look change in degrees (x = yaw, y = pitch, up is positive) for this frame.</summary>
         public Vector2 ReadLook(float dt)
         {
-            Vector2 look = lookMouseAction.ReadValue<Vector2>() * mouseSensitivity;
+            // The mouse only turns the camera while the cursor is captured (Esc releases it).
+            // Gamepad and touch do not depend on the cursor, which phones and consoles never lock.
+            Vector2 look = Vector2.zero;
+            if (MouseLookEnabled && Cursor.lockState == CursorLockMode.Locked)
+                look = lookMouseAction.ReadValue<Vector2>() * mouseSensitivity;
             look += lookStickAction.ReadValue<Vector2>() * (stickSensitivity * dt);
             look += externalLookDelta;
             externalLookDelta = Vector2.zero;
@@ -124,6 +132,7 @@ namespace MovementTemplate
         public void InjectJump() { jumpLatch = true; }
         public void InjectInteract() { interactLatch = true; }
         public void InjectSwitchPerspective() { SwitchPerspectivePressed?.Invoke(); }
+        public void InjectShoulderSwap() { ShoulderSwapPressed?.Invoke(); }
 
         /// <summary>Called by the motor once per simulation tick.</summary>
         public InputFrame Consume(int tick)
@@ -131,13 +140,20 @@ namespace MovementTemplate
             Vector2 move = MoveValue;
             if (move.sqrMagnitude < 0.0001f) sprintToggled = false;
 
+            if (externalCrouch && !externalCrouchBefore)
+            {
+                crouchLatch = true;
+                if (crouchToggle) crouchToggled = !crouchToggled;
+            }
+            externalCrouchBefore = externalCrouch;
+
             var frame = new InputFrame
             {
                 Tick = tick,
                 Move = move,
                 JumpPressed = jumpLatch,
-                JumpHeld = jumpAction.IsPressed(),
-                SprintHeld = sprintToggle ? sprintToggled : (sprintAction.IsPressed() || externalSprint),
+                JumpHeld = jumpAction.IsPressed() || externalJump,
+                SprintHeld = (sprintToggle ? sprintToggled : sprintAction.IsPressed()) || externalSprint,
                 CrouchHeld = crouchToggle ? crouchToggled : (crouchAction.IsPressed() || externalCrouch),
                 CrouchPressed = crouchLatch,
                 InteractPressed = interactLatch

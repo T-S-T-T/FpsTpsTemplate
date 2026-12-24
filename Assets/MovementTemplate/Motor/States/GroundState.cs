@@ -33,13 +33,17 @@ namespace MovementTemplate
                 return;
             }
 
-            if (f.CrouchPressed && M.HorizontalSpeed >= P.slideMinSpeed)
+            // Faster than a walk, so the Arcade preset (quick walk) still needs a sprint to slide.
+            if (M.SlideBufferTimer > 0f && f.CrouchHeld
+                && M.HorizontalSpeed >= Mathf.Max(P.slideMinSpeed, P.walkSpeed * 1.05f))
             {
+                M.SlideBufferTimer = 0f;
                 M.SetMode(MoveMode.Slide);
                 return;
             }
 
-            if (TryAutoLedge(false)) return;
+            // Crouching means staying low: walk into a tunnel instead of climbing onto its roof.
+            if (!f.CrouchHeld && M.Stance == Stance.Standing && TryAutoLedge(false)) return;
 
             // ---- Horizontal movement ----
             Vector3 wish = M.GetMoveDirection();

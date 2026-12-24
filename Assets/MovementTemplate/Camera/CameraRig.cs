@@ -43,7 +43,9 @@ namespace MovementTemplate
         float dip;
         float dipVelocity;
         float tpsDistance;
+        float shoulder;
 
+        bool underwater;
         bool savedFog;
         Color savedFogColor;
         FogMode savedFogMode;
@@ -54,10 +56,7 @@ namespace MovementTemplate
             cam = GetComponent<Camera>();
             Perspective = startMode;
             blend = Perspective == PerspectiveMode.ThirdPerson ? 1f : 0f;
-            savedFog = RenderSettings.fog;
-            savedFogColor = RenderSettings.fogColor;
-            savedFogMode = RenderSettings.fogMode;
-            savedFogDensity = RenderSettings.fogDensity;
+            shoulder = shoulderSide;
         }
 
         void OnEnable()
@@ -140,17 +139,24 @@ namespace MovementTemplate
             if (bobbing) bobTime += dt * speed * p.headBobFrequency;
             Vector3 bob = yawRotation * new Vector3(Mathf.Cos(bobTime) * bobAmount * 0.5f, Mathf.Sin(bobTime * 2f) * bobAmount, 0f);
 
-            dipVelocity += (-dip * 160f - dipVelocity * 14f) * dt;
-            dip += dipVelocity * dt;
+            float springDt = Mathf.Min(dt, 1f / 30f); // keeps the spring stable through frame hitches
+            dipVelocity += (-dip * 160f - dipVelocity * 14f) * springDt;
+            dip += dipVelocity * springDt;
 
             Vector3 fpsPosition = root + Vector3.up * (eyeHeight + dip) + bob;
 
             // Third person: over-the-shoulder with collision
-            Vector3 pivot = root + Vector3.up * (eyeHeight + p.tpsHeightOffset)
-                            + yawRotation * Vector3.right * (p.tpsShoulderOffset * shoulderSide);
+            shoulder = Mathf.MoveTowards(shoulder, shoulderSide, dt * 8f);
+            Vector3 head = root + Vector3.up * (eyeHeight + p.tpsHeightOffset);
+            Vector3 sideDirection = yawRotation * Vector3.right * (shoulder < 0f ? -1f : 1f);
+            float sideDistance = p.tpsShoulderOffset * Mathf.Abs(shoulder);
+            // Pull the shoulder in next to a wall, otherwise the camera would start inside it.
+            if (motor.SphereCastClosest(head, tpsCollisionRadius, sideDirection, sideDistance, tpsCollisionMask, out RaycastHit sideHit))
+                sideDistance = Mathf.Max(0f, sideHit.distance - 0.02f);
+            Vector3 pivot = head + sideDirection * sideDistance;
             Vector3 backDirection = Quaternion.Euler(motor.Pitch, motor.Yaw, 0f) * Vector3.back;
             float wantedDistance = p.tpsDistance;
-            if (motor.SphereCastClosest(pivot, tpsCollisionRadius, backDirection, wantedDistance, out RaycastHit hit))
+            if (motor.SphereCastClosest(pivot, tpsCollisionRadius, backDirection, wantedDistance, tpsCollisionMask, out RaycastHit hit))
                 wantedDistance = Mathf.Max(0.2f, hit.distance - 0.05f);
             if (tpsDistance <= 0f) tpsDistance = wantedDistance;
             tpsDistance = wantedDistance < tpsDistance ? wantedDistance : Mathf.Lerp(tpsDistance, wantedDistance, MotorMath.Damp(6f, dt));
@@ -174,10 +180,18 @@ namespace MovementTemplate
 
         void UpdateUnderwater()
         {
-            if (!underwaterFog) return;
             WaterVolume water = motor.CurrentWater;
-            if (water != null && motor.HeadUnderwater)
+            if (underwaterFog && water != null && motor.HeadUnderwater)
             {
+                if (!underwater)
+                {
+                    // Remember the game's own fog at the moment of diving, so runtime fog changes survive.
+                    underwater = true;
+                    savedFog = RenderSettings.fog;
+                    savedFogColor = RenderSettings.fogColor;
+                    savedFogMode = RenderSettings.fogMode;
+                    savedFogDensity = RenderSettings.fogDensity;
+                }
                 RenderSettings.fog = true;
                 RenderSettings.fogMode = FogMode.Exponential;
                 RenderSettings.fogColor = water.underwaterFogColor;
@@ -191,6 +205,8 @@ namespace MovementTemplate
 
         void RestoreFog()
         {
+            if (!underwater) return;
+            underwater = false;
             RenderSettings.fog = savedFog;
             RenderSettings.fogColor = savedFogColor;
             RenderSettings.fogMode = savedFogMode;

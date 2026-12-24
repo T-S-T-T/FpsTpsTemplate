@@ -20,6 +20,10 @@ namespace MovementTemplate
         public bool forceSixtyHertz = true;
         [Tooltip("Respawn at the start position when falling below this height.")]
         public float killY = -50f;
+        [Tooltip("Gap the character controller keeps from surfaces. About 10% of the capsule radius works best.")]
+        public float skinWidth = 0.035f;
+        [Tooltip("If something pins the player inside geometry for this long, move them to the last safe spot.")]
+        public float stuckTime = 0.5f;
 
         // ---- Events (animation, audio and VFX subscribe to these) ----
         public event Action Jumped;
@@ -45,6 +49,8 @@ namespace MovementTemplate
         public Collider GroundCollider { get; private set; }
         public MovingPlatform GroundPlatform { get; private set; }
         public float JumpBufferTimer { get; set; }
+        /// <summary>A crouch press stays valid for a moment, so pressing it just before landing still slides.</summary>
+        public float SlideBufferTimer { get; set; }
         public float CoyoteTimer { get; set; }
         public int WallJumpChain { get; set; }
         public Collider LastWallRunCollider { get; set; }
@@ -79,6 +85,10 @@ namespace MovementTemplate
         Vector3 spawnPosition;
         float spawnYaw;
         float footstepDistance;
+        bool movedThisTick;
+        Vector3 steepNormal;
+        Vector3 safePosition;
+        float stuckTimer;
 
         readonly RaycastHit[] hitBuffer = new RaycastHit[16];
         readonly Collider[] overlapBuffer = new Collider[32];
@@ -99,6 +109,7 @@ namespace MovementTemplate
             Controller.slopeLimit = profile.slopeLimit;
             Controller.stepOffset = profile.stepOffset;
             Controller.minMoveDistance = 0f;
+            Controller.skinWidth = skinWidth;
             SetHeight(profile.standHeight);
 
             states[MoveMode.Ground] = new GroundState(this);
@@ -115,7 +126,7 @@ namespace MovementTemplate
 
         void Start()
         {
-            spawnPosition = transform.position;
+            spawnPosition = safePosition = transform.position;
             spawnYaw = transform.eulerAngles.y;
             Yaw = spawnYaw;
             PreviousPosition = CurrentPosition = transform.position;
@@ -124,7 +135,6 @@ namespace MovementTemplate
         void Update()
         {
             if (input == null) return;
-            if (Cursor.lockState != CursorLockMode.Locked) return; // cursor released (Esc): do not turn the camera
             Vector2 look = input.ReadLook(Time.deltaTime);
             Yaw += look.x;
             Pitch = Mathf.Clamp(Pitch - look.y, -85f, 85f);
@@ -140,10 +150,10 @@ namespace MovementTemplate
 
             // Timers
             JumpBufferTimer = Frame.JumpPressed ? profile.jumpBuffer : Mathf.Max(0f, JumpBufferTimer - dt);
+            SlideBufferTimer = Frame.CrouchPressed ? profile.jumpBuffer : Mathf.Max(0f, SlideBufferTimer - dt);
             WallRunCooldown = Mathf.Max(0f, WallRunCooldown - dt);
             ClimbCooldown = Mathf.Max(0f, ClimbCooldown - dt);
 
-            bool wasGrounded = Grounded;
             ProbeGround();
             if (Grounded)
             {
@@ -158,14 +168,22 @@ namespace MovementTemplate
             ScanVolumes();
             CarryWithPlatform();
 
-            current.Tick(dt);
+            // A state that hands over without moving lets the next one run in the same tick, so landing and
+            // jumping never cost a frame of standing still. Three is enough for land, jump, rise.
+            movedThisTick = false;
+            for (int i = 0; i < 3; i++)
+            {
+                MoveMode before = Mode;
+                current.Tick(dt);
+                if (movedThisTick || Mode == before) break;
+            }
 
             if (Mode != MoveMode.Vault && Mode != MoveMode.Mantle) ResolvePushers();
             UpdateStance(dt);
+            FreeIfStuck(dt);
 
             if (transform.position.y < killY) Respawn();
             CurrentPosition = transform.position;
-            _ = wasGrounded;
         }
 
         // =====================================================================
@@ -205,9 +223,47 @@ namespace MovementTemplate
 
         public CollisionFlags MoveCharacter(Vector3 displacement)
         {
+            movedThisTick = true;
+            steepNormal = Vector3.zero;
             LastFlags = Controller.Move(displacement);
             if ((LastFlags & CollisionFlags.Above) != 0 && Velocity.y > 0f) Velocity.y = 0f;
             return LastFlags;
+        }
+
+        /// <summary>For scripted moves that set the position directly instead of using MoveCharacter.</summary>
+        public void SetScriptedPosition(Vector3 position)
+        {
+            movedThisTick = true;
+            transform.position = position;
+        }
+
+        /// <summary>Uses up the interact press, so one press cannot both grab and let go of a ladder.</summary>
+        public void ConsumeInteract()
+        {
+            InputFrame f = Frame;
+            f.InteractPressed = false;
+            Frame = f;
+        }
+
+        /// <summary>
+        /// Slides the velocity along a surface that is too steep to stand on (or a ledge corner), so the player
+        /// slips off it. Without this, falling speed builds up while the capsule hangs there.
+        /// </summary>
+        public void SlideOffSteepGround()
+        {
+            if ((LastFlags & CollisionFlags.Below) == 0 || steepNormal == Vector3.zero) return;
+            if (Vector3.Dot(Velocity, steepNormal) < 0f) Velocity = Vector3.ProjectOnPlane(Velocity, steepNormal);
+        }
+
+        void OnControllerColliderHit(ControllerColliderHit hit)
+        {
+            if (hit.normal.y > 0.01f && Vector3.Angle(hit.normal, Vector3.up) > profile.slopeLimit + 1f)
+                steepNormal = hit.normal;
+
+            Rigidbody body = hit.rigidbody;
+            if (body != null && !body.isKinematic && Mathf.Abs(hit.normal.y) < 0.5f
+                && body.TryGetComponent(out PushableProp prop))
+                prop.PushedByPlayer(hit.moveDirection);
         }
 
         public void ApplyGravity(float dt, float scale = 1f, bool allowJumpCut = false)
@@ -254,6 +310,7 @@ namespace MovementTemplate
 
         public void Teleport(Vector3 position, float yaw)
         {
+            SetMode(MoveMode.Air); // first, because leaving a vault sets its own velocity
             Controller.enabled = false;
             transform.position = position;
             Controller.enabled = true;
@@ -262,7 +319,6 @@ namespace MovementTemplate
             Pitch = 0f;
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             PreviousPosition = CurrentPosition = position;
-            SetMode(MoveMode.Air);
         }
 
         public void Respawn() { Teleport(spawnPosition, spawnYaw); }
@@ -282,7 +338,12 @@ namespace MovementTemplate
 
         public bool SphereCastClosest(Vector3 origin, float radius, Vector3 dir, float dist, out RaycastHit best)
         {
-            int n = Physics.SphereCastNonAlloc(origin, radius, dir, hitBuffer, dist, profile.groundMask, QueryTriggerInteraction.Ignore);
+            return SphereCastClosest(origin, radius, dir, dist, profile.groundMask, out best);
+        }
+
+        public bool SphereCastClosest(Vector3 origin, float radius, Vector3 dir, float dist, LayerMask mask, out RaycastHit best)
+        {
+            int n = Physics.SphereCastNonAlloc(origin, radius, dir, hitBuffer, dist, mask, QueryTriggerInteraction.Ignore);
             return PickClosest(n, out best);
         }
 
@@ -349,18 +410,30 @@ namespace MovementTemplate
             float r = Controller.radius;
             Vector3 origin = transform.position + Vector3.up * (r + 0.05f);
             bool hit = SphereCastClosest(origin, r * 0.95f, Vector3.down, 0.22f, out RaycastHit h);
-            bool wasOnGround = Grounded;
             Grounded = false;
             GroundCollider = null;
             GroundPlatform = null;
 
             if (hit && Velocity.y <= 0.1f)
             {
-                float angle = Vector3.Angle(h.normal, Vector3.up);
+                Vector3 normal = h.normal;
+                float angle = Vector3.Angle(normal, Vector3.up);
+                if (angle > profile.slopeLimit + 1f)
+                {
+                    // The sphere may be touching a corner (stair edge, ledge), whose normal looks steep.
+                    // Look straight down just past the corner to find the real surface.
+                    Vector3 outward = MotorMath.Flat(h.point - transform.position);
+                    if (outward.sqrMagnitude > 0.0001f
+                        && RaycastClosest(h.point + outward.normalized * 0.03f + Vector3.up * 0.1f, Vector3.down, 0.15f, out RaycastHit surface))
+                    {
+                        normal = surface.normal;
+                        angle = Vector3.Angle(normal, Vector3.up);
+                    }
+                }
                 if (angle <= profile.slopeLimit + 1f)
                 {
                     Grounded = true;
-                    GroundNormal = h.normal;
+                    GroundNormal = normal;
                     GroundAngle = angle;
                     GroundCollider = h.collider;
                     if (h.collider != cachedPlatformCollider)
@@ -372,7 +445,6 @@ namespace MovementTemplate
                 }
             }
             if (!Grounded) GroundNormal = Vector3.up;
-            _ = wasOnGround;
         }
 
         MovingPlatform cachedPlatform;
@@ -442,7 +514,35 @@ namespace MovementTemplate
                     float push = Vector3.Dot(pusher.Velocity, dir);
                     if (push > 0f) Velocity += dir * (push * 0.5f);
                 }
+                else if (Vector3.Dot(pusher.Velocity, p - col.bounds.center) > 0f)
+                {
+                    Controller.Move(pusher.Velocity * Time.fixedDeltaTime);
+                }
             }
+        }
+
+        /// <summary>Remembers the last free spot on solid ground and returns there if a platform pins the player.</summary>
+        void FreeIfStuck(float dt)
+        {
+            if (Mode == MoveMode.Vault || Mode == MoveMode.Mantle) { stuckTimer = 0f; return; }
+
+            float r = Controller.radius;
+            Vector3 p = transform.position;
+            Vector3 bottom = p + Vector3.up * r;
+            Vector3 top = p + Vector3.up * Mathf.Max(Controller.height - r, r);
+            if (!CapsuleBlocked(bottom, top, r * 0.7f))
+            {
+                stuckTimer = 0f;
+                if (Mode == MoveMode.Ground && Grounded && GroundPlatform == null) safePosition = p;
+                return;
+            }
+
+            stuckTimer += dt;
+            if (stuckTimer < stuckTime) return;
+            stuckTimer = 0f;
+            float pitch = Pitch;
+            Teleport(safePosition, Yaw);
+            Pitch = pitch;
         }
 
         void UpdateStance(float dt)
